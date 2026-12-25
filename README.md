@@ -1,6 +1,6 @@
 # QRA — Quantitative Review Agent
 
-这是一个面向量化策略回测报告的审查 agent。当前版本聚焦 QuantStats HTML 报告的解析、可复现性校验、指标重算、异常检测、归因和 LLM 草稿评审，并通过 LangGraph 固化流程、通过 MCP 暴露工具能力。
+这是一个面向量化策略回测报告的审查 agent。这个项目需要你的星星！当前版本聚焦 QuantStats HTML 报告的解析、可复现性校验、指标重算、异常检测、归因和 LLM 草稿评审，并通过 LangGraph 固化流程、通过 MCP 暴露工具能力。
 
 ```text
 流程总览 / 安装与运行 / 数据包格式 / VectorBT 转换
@@ -15,6 +15,44 @@ LLM 与日志 / MCP / RAG / 订单格式 / A2A / 常见问题 / 限制 / 测试 
 ![策略交易详情互动分析](workspace/results/bundle_review_interactive.jpeg)
 
 
+
+### 当日买入信号基本面评估
+`evaluate-buys` 只读取指定评估日的买入订单；同日之前的所有买入和当日之后的订单都不会参与评估。报告只展示股票代码和成交价格，不展示具体交易操作字段。每个维度输出文字意见、0-10 分、与标的相关的证据摘要和证据链接，最后给出六维平均综合分。逐笔评估会基于官方指数来源列出官方证据明确确认的成分股指数；证据不足或非成分股不展示指数归属。只有评估基准日的权威披露确认 ST、*ST、退市、终止上市、退市整理或撤销上市时才不评分；历史 ST 名称或未来生效的风险警示不会误判为当日状态。
+
+```powershell
+$env:TAVILY_API_KEY="<your-tavily-key>"
+python -m qra_agent.cli evaluate-buys `
+  --bundle examples/backtest.bundle.json `
+  --date 2024-01-05 `
+  --output workspace/results/买入信号评估2024-01-05.md
+```
+
+也可以直接传订单文件：
+
+```powershell
+python -m qra_agent.cli evaluate-buys --orders examples/data/orders.csv
+```
+
+查看详细进度（包括第几只股票、股票代码和当前步骤）时，先设置：
+
+```powershell
+$env:QRA_LOG_LEVEL="DEBUG"
+```
+
+不指定 `--date` 时，默认使用订单数据中最后一个买入日。默认输出到
+`workspace/results/买入信号评估<日期>.md`；显式 `--output` 后缀为 `.json` 时输出结构化结果。
+
+联网搜索支持 `QRA_SEARCH_PROVIDER=auto|tavily|duckduckgo`、`QRA_SEARCH_API_KEY` 和
+`QRA_SEARCH_MAX_RESULTS`。Tavily 可提供更稳定的检索；无密钥时自动退回 DuckDuckGo。搜索结果按
+白名单过滤，仅保留国家统计局、人民银行、财政部、发改委、工信部、证监会、政府网、上交所、
+深交所和巨潮资讯等权威域名，随后作为唯一外部事实传给 LLM。
+
+评估分两阶段执行：第一阶段从官方披露抽取公司名称、行业、地区和评估基准日证券状态；第二阶段基于行业、
+地区和主营业务生成定向宏观与政策检索，再进行六维评分。每条证据必须包含说明其与该股票关系的中文摘要，
+不能只罗列超链接。
+
+评估维度包括：宏观与政策环境、行业与赛道、公司质地、财务三张表、公司估值和其他风险项。指数归属仅使用中证指数公司、上交所、深交所和巨潮资讯等官方来源，且只展示确认的成分股指数。
+若状态证据为 uncertain，系统不会将其等同于 ST，但会降低评估置信度并在状态判定中明确说明。
 
 ## Agent 当前做什么
 
