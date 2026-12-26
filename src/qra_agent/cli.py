@@ -8,6 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from .buy_evaluation import evaluate_buys, resolve_evaluation_date, default_search_settings
 from .html_report import render_review_html
 from .logging_setup import configure_logging
 from .data_bundle import (
@@ -25,6 +26,7 @@ from .graph import (
     DEFAULT_LLM_TIMEOUT,
     build_graph,
 )
+from .orders import load_orders
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -44,6 +46,32 @@ def _parser() -> argparse.ArgumentParser:
     analyze.add_argument("--llm-model", default=DEFAULT_LLM_MODEL)
     analyze.add_argument("--llm-timeout", type=float, default=DEFAULT_LLM_TIMEOUT, help="LLM request timeout in seconds")
     analyze.add_argument("--history-dir", default=DEFAULT_HISTORY_DIR)
+    evaluate = subparsers.add_parser("evaluate-buys", help="Evaluate fundamental quality for same-day buy orders")
+    evaluate.add_argument("--bundle", help="Portable backtest bundle JSON path containing orders")
+    evaluate.add_argument("--orders", help="Orders CSV/Excel/Parquet path")
+    evaluate.add_argument("--date", help="Evaluation date (YYYY-MM-DD); default is the latest buy date")
+    evaluate.add_argument(
+        "--output-dir",
+        default="workspace/results",
+        help="Directory for the default 买入信号评估报告-YYYY-MM-DD output",
+    )
+    evaluate.add_argument("--output", help="Explicit Markdown or JSON output path")
+    evaluate.add_argument("--llm-base-url", default=DEFAULT_LLM_BASE_URL)
+    evaluate.add_argument("--llm-api-key", default=DEFAULT_LLM_API_KEY)
+    evaluate.add_argument("--llm-model", default=DEFAULT_LLM_MODEL)
+    evaluate.add_argument("--llm-timeout", type=float, default=DEFAULT_LLM_TIMEOUT)
+    evaluate.add_argument(
+        "--search-retry-attempts",
+        type=int,
+        default=None,
+        help="Total search attempts per query; 1 disables retry (default: 2)",
+    )
+    evaluate.add_argument(
+        "--search-retry-wait-seconds",
+        type=float,
+        default=None,
+        help="Seconds to wait between search retries (default: 60)",
+    )
     subparsers.add_parser("serve-mcp", help="Run the MCP tool server")
     return parser
 
@@ -102,6 +130,39 @@ def main() -> None:
         run_mcp()
         return
 
+    if args.command == "evaluate-buys":
+        if bool(args.bundle) == bool(args.orders):
+            raise ValueError("evaluate-buys requires exactly one of --bundle or --orders")
+        date = None
+        if args.bundle:
+            bundle = load_data_bundle(args.bundle)
+            orders_frame = bundle_orders_frame(bundle)
+            if orders_frame is None:
+                raise ValueError("bundle does not contain an orders dataset")
+        else:
+            orders_frame = load_orders(args.orders)
+        date = resolve_evaluation_date(orders_frame, args.date)
+
+        output_path = (
+            Path(args.output)
+            if args.output
+            else Path(args.output_dir) / f"买入信号评估报告-{date:%Y-%m-%d}.md"
+        )
+        written = evaluate_buys(
+            orders_frame,
+            output_path,
+            args.date,
+            {
+                "base_url": args.llm_base_url,
+                "api_key": args.llm_api_key,
+                "model": args.llm_model,
+                "timeout": args.llm_timeout,
+            },
+            default_search_settings(args.search_retry_attempts, args.search_retry_wait_seconds),
+        )
+        print(f"Buy-signal evaluation written to {written}")
+        return
+
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     logger.info("Analysis started | bundle_path={} | report_path={} | output_path={}", args.bundle, args.report, output_path)
@@ -125,3 +186,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    logger.info("QRA CLI finished")
